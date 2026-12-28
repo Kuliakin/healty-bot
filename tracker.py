@@ -5,6 +5,8 @@ from dataclasses import astuple, dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import psycopg
+
 
 @dataclass(frozen=True)
 class Profile:
@@ -60,47 +62,64 @@ class Totals:
 
 class Diary:
     def __init__(self, path: str):
-        self.db = sqlite3.connect(path)
-        self.db.executescript("""
+        self.postgres = path.startswith(("postgres://", "postgresql://"))
+        self.path = path
+        if self.postgres:
+            self.db = psycopg.connect(path, autocommit=True, connect_timeout=10)
+        else:
+            self.db = sqlite3.connect(path, isolation_level=None)
+        schema = """
             CREATE TABLE IF NOT EXISTS profiles (
-                user_id INTEGER PRIMARY KEY,
-                weight REAL, height REAL, age INTEGER, activity INTEGER,
-                city TEXT, timezone TEXT, latitude REAL, longitude REAL, target INTEGER
+                user_id BIGINT PRIMARY KEY,
+                weight DOUBLE PRECISION, height DOUBLE PRECISION, age INTEGER, activity INTEGER,
+                city TEXT, timezone TEXT, latitude DOUBLE PRECISION, longitude DOUBLE PRECISION, target INTEGER
             );
             CREATE TABLE IF NOT EXISTS entries (
-                user_id INTEGER, day TEXT, name TEXT, grams REAL,
-                water INTEGER, eaten REAL, burned INTEGER, minutes INTEGER
+                user_id BIGINT, day TEXT, name TEXT, grams DOUBLE PRECISION,
+                water INTEGER, eaten DOUBLE PRECISION, burned INTEGER, minutes INTEGER
             );
             CREATE INDEX IF NOT EXISTS entries_by_day ON entries(user_id, day);
-        """)
+        """
+        if self.postgres:
+            self.db.execute(schema)
+        else:
+            self.db.executescript(schema)
+
+    def _execute(self, sql, params):
+        if self.postgres:
+            if self.db.closed:
+                self.db = psycopg.connect(self.path, autocommit=True, connect_timeout=10)
+            sql = sql.replace("?", "%s")
+        return self.db.execute(sql, params)
 
     def save(self, uid: int, profile: Profile):
-        with self.db:
-            self.db.execute(
-                "INSERT OR REPLACE INTO profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (uid, *astuple(profile)),
-            )
+        self._execute("""
+            INSERT INTO profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (user_id) DO UPDATE SET
+                weight=excluded.weight, height=excluded.height, age=excluded.age,
+                activity=excluded.activity, city=excluded.city, timezone=excluded.timezone,
+                latitude=excluded.latitude, longitude=excluded.longitude, target=excluded.target
+        """, (uid, *astuple(profile)))
 
     def profile(self, uid: int) -> Profile | None:
-        row = self.db.execute("SELECT * FROM profiles WHERE user_id = ?", (uid,)).fetchone()
+        row = self._execute("SELECT * FROM profiles WHERE user_id = ?", (uid,)).fetchone()
         return Profile(*row[1:]) if row else None
 
     def add(self, uid: int, day: date, *, name="", grams=0, water=0, eaten=0, burned=0, minutes=0):
-        with self.db:
-            self.db.execute(
-                "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (uid, day.isoformat(), name, grams, water, eaten, burned, minutes),
-            )
+        self._execute(
+            "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (uid, day.isoformat(), name, grams, water, eaten, burned, minutes),
+        )
 
     def history(self, uid: int, end: date, days: int = 7) -> dict[date, Totals]:
         start = end - timedelta(days=days - 1)
-        rows = self.db.execute("""
-            SELECT day, SUM(water), ROUND(SUM(eaten), 1), SUM(burned), SUM(minutes)
+        rows = self._execute("""
+            SELECT day, SUM(water), SUM(eaten), SUM(burned), SUM(minutes)
             FROM entries WHERE user_id = ? AND day BETWEEN ? AND ? GROUP BY day
         """, (uid, start.isoformat(), end.isoformat()))
         result = {start + timedelta(days=i): Totals() for i in range(days)}
-        for day, *values in rows:
-            result[date.fromisoformat(day)] = Totals(*values)
+        for day, water, eaten, burned, minutes in rows:
+            result[date.fromisoformat(day)] = Totals(water, round(eaten, 1), burned, minutes)
         return result
 
     def totals(self, uid: int, day: date) -> Totals:
