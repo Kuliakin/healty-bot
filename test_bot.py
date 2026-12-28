@@ -23,7 +23,7 @@ class StartupTests(unittest.TestCase):
     def test_local_polling(self):
         app = Mock()
         run_bot(app)
-        app.run_polling.assert_called_once_with(allowed_updates=["message"])
+        app.run_polling.assert_called_once_with(allowed_updates=["message", "callback_query"])
         app.run_webhook.assert_not_called()
 
     @patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://example.onrender.com/",
@@ -37,6 +37,7 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(config["url_path"], "telegram")
         self.assertEqual(config["listen"], "0.0.0.0")
         self.assertEqual(config["port"], 9876)
+        self.assertIn("callback_query", config["allowed_updates"])
         self.assertRegex(config["secret_token"], "^[a-f0-9]{64}$")
 
     @patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://example.onrender.com"}, clear=True)
@@ -102,6 +103,7 @@ class DialogTests(unittest.IsolatedAsyncioTestCase):
         self.app = build_app("12345:test", self.diary)
         self.enterContext(patch.object(ExtBot, "get_me"))
         self.send = self.enterContext(patch.object(ExtBot, "send_message"))
+        self.enterContext(patch.object(ExtBot, "edit_message_reply_markup"))
         self.photo = self.enterContext(patch.object(ExtBot, "send_photo"))
         self.enterContext(patch("services.locate", return_value=PLACE))
         self.enterContext(patch("services.temperature", return_value=26))

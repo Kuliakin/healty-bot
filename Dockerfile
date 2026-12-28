@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bot.py tracker.py services.py chart.py test_bot.py ./
+COPY bot.py tracker.py services.py chart.py views.py forms.py records.py dialog.py test_*.py ./
 USER diary
 RUN python -m unittest -v
 CMD ["python", "bot.py"]

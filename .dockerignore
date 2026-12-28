@@ -4,4 +4,8 @@
 !tracker.py
 !services.py
 !chart.py
-!test_bot.py
+!views.py
+!forms.py
+!records.py
+!dialog.py
+!test_*.py
