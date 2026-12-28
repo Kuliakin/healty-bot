@@ -33,7 +33,9 @@ async def get_json(url, **params):
             data = response.json()
             if isinstance(data, dict):
                 return data
-    except (httpx.HTTPError, ValueError) as error:
+    except httpx.HTTPStatusError as error:
+        logging.warning("Сервис %s вернул HTTP %d", httpx.URL(url).host, error.response.status_code)
+    except (httpx.RequestError, ValueError) as error:
         logging.warning("Сервис %s недоступен (%s)", httpx.URL(url).host, type(error).__name__)
     return None
 

@@ -7,6 +7,7 @@ import unittest
 from datetime import date, timedelta
 from unittest.mock import Mock, patch
 
+import httpx
 from telegram import Update
 from telegram.ext import ExtBot
 
@@ -78,6 +79,15 @@ class DiaryTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_weather_error_logs_status_without_coordinates(self):
+        request = httpx.Request("GET", "https://api.open-meteo.com/v1/forecast?latitude=55.75")
+        response = httpx.Response(429, request=request)
+        with patch.object(httpx.AsyncClient, "get", return_value=response):
+            with self.assertLogs(level="WARNING") as logs:
+                self.assertIsNone(await services.temperature(PROFILE))
+        self.assertIn("api.open-meteo.com вернул HTTP 429", logs.output[0])
+        self.assertNotIn("55.75", logs.output[0])
+
     async def test_unavailable_weather(self):
         with patch("services.get_json", return_value=None):
             self.assertEqual((await services.locate("Москва"))["timezone"], "UTC")
