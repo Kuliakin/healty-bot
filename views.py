@@ -136,6 +136,9 @@ def help_view():
         "/check_progress — итоги дня\n/chart — графики за неделю\n"
         "/recommend — идеи для перекуса\n/undo — отменить последнюю запись\n"
         "/cancel — выйти без сохранения\n\n"
-        "Расчёты приблизительные. Погода — Open-Meteo, продукты — Open Food Facts.",
+        "Расчёты приблизительные. Продукты — Open Food Facts.\n"
+        'Погода — <a href="https://open-meteo.com/">Open-Meteo</a> или прогноз '
+        '<a href="https://www.met.no/">MET Norway</a> на ближайший час '
+        '(<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).',
         [[HOME]],
     )
