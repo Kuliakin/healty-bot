@@ -4,7 +4,8 @@ import logging
 import os
 import tempfile
 import unittest
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from unittest.mock import Mock, patch
 
 import httpx
@@ -79,6 +80,43 @@ class DiaryTests(unittest.TestCase):
 
 
 class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(services._weather_cache, clear=True))
+        self.enterContext(patch.dict(services._retry_at, clear=True))
+
+    async def test_weather_fallback_cache_and_retry(self):
+        now = datetime.now(timezone.utc)
+        forecast = {"properties": {"timeseries": [
+            {"time": (now - timedelta(hours=2)).isoformat(),
+             "data": {"instant": {"details": {"air_temperature": 11}}}},
+            {"time": now.isoformat(),
+             "data": {"instant": {"details": {"air_temperature": 27}}}},
+        ]}}
+        primary = httpx.Request("GET", services.OPEN_METEO)
+        backup = httpx.Request("GET", services.MET_NORWAY)
+        responses = [
+            httpx.Response(429, request=primary, headers={"Retry-After": "3600"}),
+            httpx.Response(200, request=backup, json=forecast),
+            httpx.Response(200, request=backup, json=forecast),
+            httpx.Response(200, request=primary, json={"current": {"temperature_2m": 0}}),
+        ]
+        with patch.object(httpx.AsyncClient, "get", side_effect=responses) as get, \
+                patch("services.monotonic", return_value=100) as clock, self.assertLogs(level="INFO"):
+            self.assertEqual(await services.temperature(PROFILE), 27)
+            self.assertEqual(await services.temperature(replace(PROFILE, weight=70)), 27)
+            self.assertEqual(get.await_count, 2)
+            clock.return_value += 1900
+            self.assertEqual(await services.temperature(PROFILE), 27)
+            clock.return_value += 1900
+            self.assertEqual(await services.temperature(PROFILE), 0)
+        self.assertEqual([call.args[0] for call in get.await_args_list],
+                         [services.OPEN_METEO, services.MET_NORWAY, services.MET_NORWAY, services.OPEN_METEO])
+
+    async def test_stale_forecast_is_ignored(self):
+        point = {"time": "2000-01-01T00:00:00Z", "data": {"instant": {"details": {"air_temperature": 32}}}}
+        with patch("services.get_json", side_effect=[None, {"properties": {"timeseries": [point]}}]):
+            self.assertIsNone(await services.temperature(PROFILE))
+
     async def test_weather_error_logs_status_without_coordinates(self):
         request = httpx.Request("GET", "https://api.open-meteo.com/v1/forecast?latitude=55.75")
         response = httpx.Response(429, request=request)

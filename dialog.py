@@ -1,7 +1,6 @@
 """Одна логика для команд Telegram, нажатий и ответов текстом."""
 
 from html import escape
-from time import monotonic
 
 import services
 import views
@@ -10,21 +9,12 @@ from records import RECORDS, back_record, record, record_screen
 from views import HOME, Screen, entry_label
 
 
-async def weather(profile, state):
-    cached = state.get("weather")
-    if cached and monotonic() < cached[0]:
-        return cached[1]
-    temp = await services.temperature(profile)
-    state["weather"] = (monotonic() + (1800 if temp is not None else 60), temp)
-    return temp
-
-
-async def show_form(form, diary, uid, profile, state):
+async def show_form(form, diary, uid, profile):
     if form["step"] in STEPS or form["step"] == "target":
         return profile_screen(form, profile)
     if form["step"] == "log_water":
         totals = diary.totals(uid, profile.today())
-        goal = profile.water_goal(await weather(profile, state), totals.minutes)
+        goal = profile.water_goal(await services.temperature(profile), totals.minutes)
         return record_screen(form, totals, goal)
     return record_screen(form, None, None)
 
@@ -85,21 +75,20 @@ async def respond(diary, user, state, action, value=""):
                     if updated:
                         diary.save(uid, updated)
                         profile = updated
-                        state.pop("weather", None)
                         notice = "Профиль сохранён."
                 else:
                     notice = await record(form, diary, uid, profile.today(), value)
         except InputError as error:
-            screen = await show_form(form, diary, uid, profile, state)
+            screen = await show_form(form, diary, uid, profile)
             screen.text += f"\n\n⚠️ {escape(str(error))}"
             return screen
         if not notice:
-            return await show_form(form, diary, uid, profile, state)
+            return await show_form(form, diary, uid, profile)
         state.pop("form")
 
     day = profile.today()
     screen = views.diary_view(
-        user.first_name, profile, diary.totals(uid, day), await weather(profile, state),
+        user.first_name, profile, diary.totals(uid, day), await services.temperature(profile),
         diary.last(uid, day), detailed=action == "check_progress",
     )
     if notice:
