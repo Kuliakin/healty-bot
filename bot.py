@@ -1,5 +1,6 @@
 """Telegram-бот для личного дневника воды, питания и тренировок."""
 
+import hashlib
 import logging
 import os
 import re
@@ -294,6 +295,29 @@ def build_app(token, diary):
     return app
 
 
+def run_bot(app):
+    base_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if not base_url:
+        logging.info("Режим long polling")
+        app.run_polling(allowed_updates=["message"])
+        return
+
+    secret = os.getenv("WEBHOOK_SECRET", "")
+    if not secret:
+        raise SystemExit("Задайте WEBHOOK_SECRET в Render.")
+    # Render генерирует Base64, а Telegram не принимает символы +, / и =.
+    secret_token = hashlib.sha256(secret.encode()).hexdigest()
+    logging.info("Режим webhook")
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=int(os.getenv("PORT", "10000")),
+        url_path="telegram",
+        webhook_url=f"{base_url}/telegram",
+        secret_token=secret_token,
+        allowed_updates=["message"],
+    )
+
+
 if __name__ == "__main__":
     load_dotenv()
     token = os.getenv("BOT_TOKEN", "").strip()
@@ -303,9 +327,12 @@ if __name__ == "__main__":
     handler.setFormatter(SafeFormatter(token))
     logging.basicConfig(level=logging.INFO, handlers=[handler])
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    diary = Diary(os.getenv("DB_PATH", "diary.sqlite3"))
+    database_url = os.getenv("DATABASE_URL")
+    if os.getenv("RENDER_EXTERNAL_URL") and not database_url:
+        raise SystemExit("Задайте DATABASE_URL в Render для сохранения дневника.")
+    diary = Diary(database_url or os.getenv("DB_PATH", "diary.sqlite3"))
     try:
-        build_app(token, diary).run_polling(allowed_updates=["message"])
+        run_bot(build_app(token, diary))
     except InvalidToken:
         raise SystemExit("Telegram отклонил BOT_TOKEN. Проверьте токен в .env.") from None
     except TelegramError as error:

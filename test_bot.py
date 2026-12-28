@@ -1,20 +1,48 @@
 """Проверки без Telegram-токена и внешней сети."""
 
 import logging
+import os
 import tempfile
 import unittest
 from datetime import date, timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from telegram import Update
 from telegram.ext import ExtBot
 
 import services
-from bot import SafeFormatter, build_app
+from bot import SafeFormatter, build_app, run_bot
 from tracker import Diary, Profile, Totals
 
 PLACE = dict(city="Москва", timezone="Europe/Moscow", latitude=55.75, longitude=37.62)
 PROFILE = Profile(80, 184, 26, 45, **PLACE)
+
+
+class StartupTests(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    def test_local_polling(self):
+        app = Mock()
+        run_bot(app)
+        app.run_polling.assert_called_once_with(allowed_updates=["message"])
+        app.run_webhook.assert_not_called()
+
+    @patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://example.onrender.com/",
+                             "PORT": "9876", "WEBHOOK_SECRET": "abc+/="}, clear=True)
+    def test_render_webhook(self):
+        app = Mock()
+        run_bot(app)
+        app.run_polling.assert_not_called()
+        config = app.run_webhook.call_args.kwargs
+        self.assertEqual(config["webhook_url"], "https://example.onrender.com/telegram")
+        self.assertEqual(config["url_path"], "telegram")
+        self.assertEqual(config["listen"], "0.0.0.0")
+        self.assertEqual(config["port"], 9876)
+        self.assertRegex(config["secret_token"], "^[a-f0-9]{64}$")
+
+    @patch.dict(os.environ, {"RENDER_EXTERNAL_URL": "https://example.onrender.com"}, clear=True)
+    def test_render_requires_secret(self):
+        with self.assertRaisesRegex(SystemExit, "WEBHOOK_SECRET"):
+            run_bot(Mock())
 
 
 class DiaryTests(unittest.TestCase):
